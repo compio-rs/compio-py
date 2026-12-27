@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MulanPSL-2.0
 # Copyright 2025 Fantix King
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -12,6 +13,8 @@ class TestCQA(unittest.TestCase):
 
     def test_mypy(self) -> None:
         """Run mypy type checking on the codebase"""
+        if importlib.util.find_spec("mypy") is None:
+            self.skipTest("mypy is not installed")
         result = subprocess.run(
             [sys.executable, "-m", "mypy", "src", "tests"],
             env={**os.environ, "FORCE_COLOR": "1"},
@@ -24,6 +27,8 @@ class TestCQA(unittest.TestCase):
 
     def test_ruff(self) -> None:
         """Run ruff linter on the codebase"""
+        if importlib.util.find_spec("ruff") is None:
+            self.skipTest("ruff is not installed")
         result = subprocess.run(
             [sys.executable, "-m", "ruff", "check", "src", "tests"],
             env={**os.environ, "FORCE_COLOR": "1"},
