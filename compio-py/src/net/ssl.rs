@@ -93,7 +93,7 @@ impl SSLSocket {
             let buf = Vec::with_capacity(bufsize);
             let (bytes_read, buf) = buf_try!(@try inner.read(buf).await);
             Python::attach(|py| {
-                PyBytes::new_with_writer(py, bytes_read, |w| Ok(w.write_all(&buf[..bytes_read])?))?
+                PyBytes::new_with_writer(py, bytes_read, |w| w.write_bytes(&buf[..bytes_read]))?
                     .into_py_any(py)
             })
         })

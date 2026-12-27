@@ -12,7 +12,7 @@ authors = ["Fantix King <fantix.king@gmail.com>"]
 repository = "https://github.com/compio-rs/compio-py"
 
 [workspace.dependencies]
-pyo3 = "0.28.1"
+pyo3 = "0.30.1"
 compio = { version = "0.19.0", default-features = false }
 compio-executor = "0.1.0"
 compio-log = "0.2.0"

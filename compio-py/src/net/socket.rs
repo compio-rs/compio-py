@@ -113,9 +113,12 @@ impl PySocket {
                         let (host, port): (Bound<PyAny>, u16) = address.extract(py)?;
                         idna_converter(&host, |name| {
                             // https://github.com/rust-lang/rust/issues/101035
-                            match str::from_utf8(name)?.parse::<Ipv4Addr>() {
-                                Ok(ip) => Ok((Ok(ip), port)),
-                                Err(_) => Ok((Err(name.to_owned()), port)),
+                            match str::from_utf8(name)
+                                .ok()
+                                .and_then(|s| s.parse::<Ipv4Addr>().ok())
+                            {
+                                Some(ip) => Ok((Ok(ip), port)),
+                                None => Ok((Err(name.to_owned()), port)),
                             }
                         })
                     })?;
@@ -156,7 +159,7 @@ impl PySocket {
             let flags = op::RecvFlags::from_bits_retain(flags);
             let (bytes_read, buf) = buf_try!(@try inner.recv(buf, flags).await);
             Python::attach(|py| {
-                PyBytes::new_with_writer(py, bytes_read, |w| Ok(w.write_all(&buf[..bytes_read])?))?
+                PyBytes::new_with_writer(py, bytes_read, |w| w.write_bytes(&buf[..bytes_read]))?
                     .into_py_any(py)
             })
         })
