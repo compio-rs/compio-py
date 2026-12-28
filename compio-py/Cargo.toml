@@ -23,7 +23,7 @@ scoped-tls = "1.0.1"
 tracing-subscriber = { version = "0.3", optional = true, features = ["env-filter"] }
 socket2 = "0.6.2"
 rustls-webpki = "0"
-pem = "3.0.6"
+pem = "4.0.0"
 pkcs8 = { version = "0.10.2", features = ["encryption"] }
 compio = { workspace = true, features = ["io-uring", "polling", "io", "py-dynamic-openssl", "rustls", "ring"] }
 compio-executor = { workspace = true }
