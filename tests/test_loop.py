@@ -1167,3 +1167,97 @@ class TestCreateFuture(TestCase):
         fut = loop.create_future()
         self.assertIsInstance(fut, asyncio.Future)
         self.assertIs(fut.get_loop(), loop)
+
+
+class TestCreateTask(TestCase):
+    def test_create_task_runs_coroutine(self) -> None:
+        """Test that create_task schedules and runs a coroutine on CompioLoop."""
+        loop = compio.CompioLoop()
+
+        async def compute() -> int:
+            return 42
+
+        task = loop.create_task(compute(), name="compute-task")
+        self.assertIsInstance(task, asyncio.Task)
+        self.assertIs(task.get_loop(), loop)
+        self.assertEqual(task.get_name(), "compute-task")
+
+        task.add_done_callback(lambda _: loop.stop())
+        loop.run_forever()
+
+        self.assertTrue(task.done())
+        self.assertEqual(task.result(), 42)
+        loop.close()
+
+    def test_create_task_with_context(self) -> None:
+        """Test that create_task honors an explicit context."""
+        loop = compio.CompioLoop()
+        var: contextvars.ContextVar[str] = contextvars.ContextVar("task_var")
+        var.set("explicit")
+        ctx = contextvars.copy_context()
+        var.set("changed")
+
+        async def read_var() -> str:
+            return var.get()
+
+        task = loop.create_task(read_var(), context=ctx)
+        task.add_done_callback(lambda _: loop.stop())
+        loop.run_forever()
+
+        self.assertEqual(task.result(), "explicit")
+        loop.close()
+
+    def test_create_task_on_closed_loop(self) -> None:
+        """Test that create_task raises RuntimeError on a closed loop."""
+        loop = compio.CompioLoop()
+        loop.close()
+
+        async def noop() -> None:
+            pass
+
+        coro = noop()
+        try:
+            with self.assertRaises(RuntimeError):
+                loop.create_task(coro)
+        finally:
+            coro.close()
+
+    def test_task_factory(self) -> None:
+        """Test get_task_factory and set_task_factory."""
+        loop = compio.CompioLoop()
+        self.assertIsNone(loop.get_task_factory())
+
+        with self.assertRaises(TypeError):
+            loop.set_task_factory("not callable")  # type: ignore[arg-type]
+
+        created: list[asyncio.AbstractEventLoop] = []
+
+        def custom_factory(
+            target_loop: asyncio.AbstractEventLoop,
+            coro: object,
+            **kwargs: object,
+        ) -> asyncio.Task[object]:
+            created.append(target_loop)
+            return asyncio.Task(coro, loop=target_loop, **kwargs)  # type: ignore[arg-type]
+
+        loop.set_task_factory(custom_factory)  # type: ignore[arg-type]
+        self.assertIs(loop.get_task_factory(), custom_factory)
+
+        var: contextvars.ContextVar[str] = contextvars.ContextVar("factory_var")
+        var.set("from-factory-ctx")
+        ctx = contextvars.copy_context()
+        var.set("changed")
+
+        async def compute() -> str:
+            return var.get()
+
+        task = loop.create_task(compute(), name="custom-name", context=ctx)
+        self.assertEqual(created, [loop])
+        self.assertEqual(task.get_name(), "custom-name")
+        task.add_done_callback(lambda _: loop.stop())
+        loop.run_forever()
+        self.assertEqual(task.result(), "from-factory-ctx")
+
+        loop.set_task_factory(None)
+        self.assertIsNone(loop.get_task_factory())
+        loop.close()
