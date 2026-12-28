@@ -2,7 +2,7 @@
 # Copyright 2025 Fantix King
 
 from __future__ import annotations
-from collections.abc import Callable, Coroutine, Generator
+from collections.abc import Awaitable, Callable, Coroutine, Generator
 from typing import Any, Optional, Protocol, TypeAlias, TypeVar, cast
 
 import asyncio
@@ -19,8 +19,10 @@ _T = TypeVar("_T")
 _Context: TypeAlias = dict[str, Any]
 _ExceptionHandler: TypeAlias = Callable[[asyncio.AbstractEventLoop, _Context], object]
 if sys.version_info >= (3, 12):
+    _AwaitableLike: TypeAlias = Awaitable[_T]
     _CoroutineLike: TypeAlias = Coroutine[Any, Any, _T]
 else:
+    _AwaitableLike: TypeAlias = Generator[Any, None, _T] | Awaitable[_T]
     _CoroutineLike: TypeAlias = Generator[Any, None, _T] | Coroutine[Any, Any, _T]
 
 
@@ -28,6 +30,16 @@ class _TaskFactory(Protocol):
     def __call__(
         self, loop: asyncio.AbstractEventLoop, coro: _CoroutineLike[_T], /
     ) -> asyncio.Future[_T]: ...
+
+
+def _run_until_complete_cb(fut: asyncio.Future[Any]) -> None:
+    if not fut.cancelled():
+        exc = fut.exception()
+        if isinstance(exc, (SystemExit, KeyboardInterrupt)):
+            # Issue #22429: run_forever() already finished, no need to
+            # stop it.
+            return
+    fut.get_loop().stop()
 
 
 class DriverType(enum.StrEnum):
@@ -61,6 +73,44 @@ class CompioLoop(_core.CompioLoop, asyncio.AbstractEventLoop):
             f"running={self.is_running()} "
             f"closed={self.is_closed()}>"
         )
+
+    def run_until_complete(self, future: _AwaitableLike[_T]) -> _T:
+        """Run until the Future is done.
+
+        If the argument is a coroutine, it is wrapped in a Task.
+
+        Return the Future's result, or raise its exception.
+        """
+        if self.is_closed():
+            raise RuntimeError("Event loop is closed")
+        if self.is_running():
+            raise RuntimeError("This event loop is already running")
+        if asyncio._get_running_loop() is not None:
+            raise RuntimeError("Cannot run the event loop while another loop is running")
+
+        new_task = not asyncio.isfuture(future)
+        fut: asyncio.Future[_T] = asyncio.ensure_future(cast(Any, future), loop=self)
+        if new_task:
+            # An exception is raised if the future didn't complete, so there
+            # is no need to log the "destroy pending task" message
+            fut._log_destroy_pending = False  # type: ignore[attr-defined]
+
+        fut.add_done_callback(_run_until_complete_cb)
+        try:
+            self.run_forever()
+        except BaseException:
+            if new_task and fut.done() and not fut.cancelled():
+                # The coroutine raised a BaseException. Consume the exception
+                # to not log a warning, the caller doesn't have access to the
+                # local task.
+                fut.exception()
+            raise
+        finally:
+            fut.remove_done_callback(_run_until_complete_cb)
+        if not fut.done():
+            raise RuntimeError("Event loop stopped before Future completed.")
+
+        return fut.result()
 
     def create_future(self) -> asyncio.Future[Any]:
         """Create a Future object attached to the loop."""

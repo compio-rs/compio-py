@@ -1261,3 +1261,64 @@ class TestCreateTask(TestCase):
         loop.set_task_factory(None)
         self.assertIsNone(loop.get_task_factory())
         loop.close()
+
+
+class TestRunUntilComplete(TestCase):
+    def test_run_until_complete(self) -> None:
+        """Test run_until_complete with a coroutine and a Future."""
+        loop = compio.CompioLoop()
+
+        async def compute() -> int:
+            await asyncio.sleep(0)
+            return 42
+
+        self.assertEqual(loop.run_until_complete(compute()), 42)
+        self.assertFalse(loop.is_running())
+
+        fut: asyncio.Future[str] = loop.create_future()
+        loop.call_soon(fut.set_result, "done")
+        self.assertEqual(loop.run_until_complete(fut), "done")
+        loop.close()
+
+    def test_run_until_complete_errors(self) -> None:
+        """Test exceptions, early stop, nesting, and closed loop errors."""
+        loop = compio.CompioLoop()
+
+        async def fail() -> None:
+            raise ValueError("boom")
+
+        with self.assertRaisesRegex(ValueError, "boom"):
+            loop.run_until_complete(fail())
+
+        async def exit_now() -> None:
+            raise SystemExit(7)
+
+        with self.assertRaises(SystemExit) as cm:
+            loop.run_until_complete(exit_now())
+        self.assertEqual(cm.exception.code, 7)
+
+        fut: asyncio.Future[None] = loop.create_future()
+        loop.call_soon(loop.stop)
+        with self.assertRaisesRegex(RuntimeError, "stopped before Future completed"):
+            loop.run_until_complete(fut)
+
+        async def noop() -> None:
+            pass
+
+        async def nested() -> None:
+            coro = noop()
+            try:
+                loop.run_until_complete(coro)
+            finally:
+                coro.close()
+
+        with self.assertRaisesRegex(RuntimeError, "already running"):
+            loop.run_until_complete(nested())
+
+        loop.close()
+        coro = noop()
+        try:
+            with self.assertRaises(RuntimeError):
+                loop.run_until_complete(coro)
+        finally:
+            coro.close()
