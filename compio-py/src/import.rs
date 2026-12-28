@@ -185,6 +185,19 @@ module!(#[allow(unused)] asyncio {
     pub fn future_type(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
         Ok(getattr!(py, asyncio, "Future"))
     }
+
+    pub fn get_running_loop<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        getattr!(py, asyncio, "_get_running_loop").call0()
+    }
+
+    pub fn set_running_loop<'py>(
+        py: Python<'py>,
+        loop_obj: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        getattr!(py, asyncio, "_set_running_loop")
+            .call1((loop_obj,))
+            .map(drop)
+    }
 });
 
 module!(socket {
