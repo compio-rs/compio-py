@@ -966,3 +966,35 @@ class TestCallLaterExceptions(TestCase):
 
         self.assertEqual(results, ["exception_handled", "after"])
         loop.close()
+
+
+class TestCreateFuture(TestCase):
+    def test_create_future(self) -> None:
+        """Test that create_future returns a Future bound to the loop and runs callbacks."""
+        loop = compio.CompioLoop()
+        fut = loop.create_future()
+
+        self.assertIsInstance(fut, asyncio.Future)
+        self.assertIs(fut.get_loop(), loop)
+
+        results: list[int] = []
+
+        def on_done(f: asyncio.Future[int]) -> None:
+            results.append(f.result())
+            loop.stop()
+
+        fut.add_done_callback(on_done)
+        fut.set_result(42)
+        loop.run_forever()
+
+        self.assertEqual(results, [42])
+        loop.close()
+
+    def test_create_future_on_closed_loop(self) -> None:
+        """Test that create_future succeeds even after the loop is closed (matches CPython)."""
+        loop = compio.CompioLoop()
+        loop.close()
+
+        fut = loop.create_future()
+        self.assertIsInstance(fut, asyncio.Future)
+        self.assertIs(fut.get_loop(), loop)
