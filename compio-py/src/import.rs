@@ -177,16 +177,6 @@ module!(#[allow(unused)] asyncio {
     }
 });
 
-module!(contextvars {
-    /// Returns a copy of the current Python context.
-    ///
-    /// This function provides cached access to Python's `contextvars.copy_context()`
-    /// function and calls it to create a snapshot of the current context.
-    pub fn copy_context(py: Python) -> PyResult<Bound<PyAny>> {
-        getattr!(py, contextvars, "copy_context").call0()
-    }
-});
-
 module!(socket {
     use pyo3::{types::{PyDict, PyTuple}, call::PyCallArgs};
 
