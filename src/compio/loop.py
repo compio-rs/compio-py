@@ -2,19 +2,32 @@
 # Copyright 2025 Fantix King
 
 from __future__ import annotations
-from collections.abc import Callable
-from typing import Any, Optional, TypeAlias
+from collections.abc import Callable, Coroutine, Generator
+from typing import Any, Optional, Protocol, TypeAlias, TypeVar, cast
 
 import asyncio
 import enum
+import sys
 import traceback
+import warnings
 from asyncio.log import logger
 
 from compio import _core
 
 
+_T = TypeVar("_T")
 _Context: TypeAlias = dict[str, Any]
 _ExceptionHandler: TypeAlias = Callable[[asyncio.AbstractEventLoop, _Context], object]
+if sys.version_info >= (3, 12):
+    _CoroutineLike: TypeAlias = Coroutine[Any, Any, _T]
+else:
+    _CoroutineLike: TypeAlias = Generator[Any, None, _T] | Coroutine[Any, Any, _T]
+
+
+class _TaskFactory(Protocol):
+    def __call__(
+        self, loop: asyncio.AbstractEventLoop, coro: _CoroutineLike[_T], /
+    ) -> asyncio.Future[_T]: ...
 
 
 class DriverType(enum.StrEnum):
@@ -25,12 +38,14 @@ class DriverType(enum.StrEnum):
 
 class CompioLoop(_core.CompioLoop, asyncio.AbstractEventLoop):
     _exception_handler: Optional[_ExceptionHandler]
+    _task_factory: Optional[_TaskFactory]
 
-    __slots__ = ("_exception_handler",)
+    __slots__ = ("_exception_handler", "_task_factory")
 
     def __init__(self) -> None:
         super().__init__()
         self._exception_handler = None
+        self._task_factory = None
 
     def get_driver_type(self) -> DriverType:
         return DriverType(super().get_driver_type())
@@ -50,6 +65,72 @@ class CompioLoop(_core.CompioLoop, asyncio.AbstractEventLoop):
     def create_future(self) -> asyncio.Future[Any]:
         """Create a Future object attached to the loop."""
         return asyncio.Future(loop=self)
+
+    def create_task(
+        self,
+        coro: _CoroutineLike[_T],
+        **kwargs: Any,
+    ) -> asyncio.Task[_T]:
+        """Schedule or begin executing a coroutine object.
+
+        Return a task object.
+        """
+        if self.is_closed():
+            raise RuntimeError("Event loop is closed")
+        if self._task_factory is not None:
+            factory: Any = self._task_factory
+            if sys.version_info >= (3, 14):
+                return cast(asyncio.Task[_T], factory(self, coro, **kwargs))
+            else:
+                name = kwargs.pop("name", None)
+                context = kwargs.pop("context", None)
+                if sys.version_info < (3, 13) and kwargs:
+                    unexpected = next(iter(kwargs))
+                    raise TypeError(
+                        f"create_task() got an unexpected keyword argument {unexpected!r}"
+                    )
+                if context is not None:
+                    kwargs["context"] = context
+                task = cast(asyncio.Task[_T], factory(self, coro, **kwargs))
+                if sys.version_info >= (3, 13):
+                    task.set_name(name)
+                elif name is not None:
+                    try:
+                        set_name = task.set_name
+                    except AttributeError:
+                        warnings.warn(
+                            "Task.set_name() was added in Python 3.8, "
+                            "the method support will be mandatory for third-party "
+                            "task implementations since 3.13.",
+                            DeprecationWarning,
+                            stacklevel=2,
+                        )
+                    else:
+                        set_name(name)
+        else:
+            task = asyncio.Task(coro, loop=self, **kwargs)
+            source_traceback: Optional[list[Any]] = getattr(task, "_source_traceback", None)
+            if source_traceback:
+                del source_traceback[-1]
+        try:
+            return task
+        finally:
+            # gh-128552: prevent a refcycle of
+            # task.exception().__traceback__->CompioLoop.create_task->task
+            del task
+
+    def set_task_factory(self, factory: Optional[_TaskFactory]) -> None:
+        """Set a task factory that will be used by loop.create_task().
+
+        If factory is None the default task factory will be set.
+        """
+        if factory is not None and not callable(factory):
+            raise TypeError("task factory must be a callable or None")
+        self._task_factory = factory
+
+    def get_task_factory(self) -> Optional[_TaskFactory]:
+        """Return a task factory, or None if the default one is in use."""
+        return self._task_factory
 
     # Exception handling methods copied from CPython 3.13
 
