@@ -47,6 +47,10 @@ class CompioLoop(_core.CompioLoop, asyncio.AbstractEventLoop):
             f"closed={self.is_closed()}>"
         )
 
+    def create_future(self) -> asyncio.Future[Any]:
+        """Create a Future object attached to the loop."""
+        return asyncio.Future(loop=self)
+
     # Exception handling methods copied from CPython 3.13
 
     def get_exception_handler(self) -> Optional[_ExceptionHandler]:
