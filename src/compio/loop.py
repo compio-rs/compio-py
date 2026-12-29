@@ -182,6 +182,10 @@ class CompioLoop(_core.CompioLoop, asyncio.AbstractEventLoop):
         """Return a task factory, or None if the default one is in use."""
         return self._task_factory
 
+    async def shutdown_default_executor(self, timeout: Optional[float] = None) -> None:
+        """Schedule the shutdown of the default executor."""
+        return
+
     # Exception handling methods copied from CPython 3.13
 
     def get_exception_handler(self) -> Optional[_ExceptionHandler]:

@@ -36,6 +36,7 @@ Issues = "https://github.com/compio-rs/compio-py/issues"
 
 [dependency-groups]
 dev = [
+    "asyncio-tests @ git+https://github.com/fantix-org/asyncio-tests.git@b38bc4a49fec9ec5b4bebed28bfb89a351a6d207",
     "mypy>=1.19.0",
     "ruff>=0.14.7",
     "typing-extensions>=4.15.0; python_version < '3.12'",
