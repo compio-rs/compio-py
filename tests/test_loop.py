@@ -349,6 +349,86 @@ class TestContextVars(TestCase):
         self.assertEqual(results, ["in_context"])
         loop.close()
 
+    def test_call_soon_context_restored_after_callback(self) -> None:
+        """Test that outer context is restored after callback modifies its own context."""
+        loop = compio.CompioLoop()
+        var: contextvars.ContextVar[str] = contextvars.ContextVar("test_var")
+        seen: list[str] = []
+
+        var.set("outer")
+        ctx = contextvars.copy_context()
+
+        def mutate_callback(val: str, count: int) -> None:
+            var.set(f"{val}-{count}")
+            seen.append(var.get())
+
+        def check_callback() -> None:
+            seen.append(var.get())
+
+        loop.call_soon(mutate_callback, "mutated", 1, context=ctx)
+        loop.call_soon(check_callback)
+        loop.call_soon(loop.stop)
+        loop.run_forever()
+
+        self.assertEqual(seen, ["mutated-1", "outer"])
+        self.assertEqual(var.get(), "outer")
+        self.assertEqual(ctx[var], "mutated-1")
+        loop.close()
+
+    def test_call_soon_already_entered_context(self) -> None:
+        """Test that re-entering an already entered context reports RuntimeError."""
+        loop = compio.CompioLoop()
+        exceptions: list[BaseException] = []
+        called = False
+
+        def callback() -> None:
+            nonlocal called
+            called = True
+
+        def capture_default_handler(context: dict[str, object]) -> None:
+            exc = context.get("exception")
+            if isinstance(exc, BaseException):
+                exceptions.append(exc)
+
+        ctx = contextvars.copy_context()
+        loop.default_exception_handler = capture_default_handler  # type: ignore[method-assign]
+        loop.call_soon(callback, context=ctx)
+        loop.call_soon(loop.stop)
+        ctx.run(loop.run_forever)
+
+        self.assertFalse(called)
+        self.assertEqual(len(exceptions), 1)
+        self.assertIsInstance(exceptions[0], RuntimeError)
+        loop.close()
+
+    def test_call_soon_custom_context_fallback(self) -> None:
+        """Test fallback when a non-Context object with .run() is passed."""
+        loop = compio.CompioLoop()
+        calls: list[tuple[str, int]] = []
+
+        class CustomContext:
+            def run(self, func: object, *args: object) -> object:
+                assert callable(func)
+                calls.append(("enter", len(args)))
+                return func(*args)
+
+        def callback0() -> None:
+            calls.append(("callback0", 0))
+
+        def callback(a: int, b: int) -> None:
+            calls.append(("callback", a + b))
+
+        custom_ctx = CustomContext()
+        loop.call_soon(callback0, context=custom_ctx)  # type: ignore[arg-type]
+        loop.call_soon(callback, 20, 22, context=custom_ctx)  # type: ignore[arg-type]
+        loop.call_soon(loop.stop)
+        loop.run_forever()
+
+        self.assertEqual(
+            calls, [("enter", 0), ("callback0", 0), ("enter", 2), ("callback", 42)]
+        )
+        loop.close()
+
 
 class TestClose(TestCase):
     def test_cannot_close_running_loop(self) -> None:
