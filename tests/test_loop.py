@@ -303,6 +303,95 @@ class TestRunForever(TestCase):
         self.assertEqual(results, ["first", "second"])
         loop.close()
 
+    def test_get_running_loop_during_run(self) -> None:
+        """Test that asyncio.get_running_loop() returns the running CompioLoop."""
+        loop = compio.CompioLoop()
+        captured: list[asyncio.AbstractEventLoop] = []
+
+        def check_running_loop() -> None:
+            captured.append(asyncio.get_running_loop())
+            loop.stop()
+
+        loop.call_soon(check_running_loop)
+        loop.run_forever()
+
+        self.assertEqual(captured, [loop])
+        with self.assertRaises(RuntimeError):
+            asyncio.get_running_loop()
+        loop.close()
+
+    def test_running_loop_cleared_on_exception(self) -> None:
+        """Test that running loop is cleared if run_forever exits with an exception."""
+        loop = compio.CompioLoop()
+
+        def raise_exit() -> None:
+            self.assertIs(asyncio.get_running_loop(), loop)
+            raise SystemExit(1)
+
+        loop.call_soon(raise_exit)
+        with self.assertRaises(SystemExit):
+            loop.run_forever()
+
+        with self.assertRaises(RuntimeError):
+            asyncio.get_running_loop()
+        loop.close()
+
+    def test_run_forever_while_another_loop_running(self) -> None:
+        """Test that run_forever raises when another loop is running in the same thread."""
+        outer = compio.CompioLoop()
+        inner = compio.CompioLoop()
+        errors: list[str] = []
+
+        def try_run_inner() -> None:
+            try:
+                inner.run_forever()
+            except RuntimeError as e:
+                errors.append(str(e))
+            self.assertIs(asyncio.get_running_loop(), outer)
+            outer.stop()
+
+        outer.call_soon(try_run_inner)
+        outer.run_forever()
+
+        self.assertEqual(len(errors), 1)
+        self.assertIn("another loop is running", errors[0])
+        inner.close()
+        outer.close()
+
+        # Also check when an asyncio stdlib loop is the outer running loop
+        std_loop = asyncio.new_event_loop()
+        compio_loop = compio.CompioLoop()
+        std_errors: list[str] = []
+
+        def try_run_compio() -> None:
+            try:
+                compio_loop.run_forever()
+            except RuntimeError as e:
+                std_errors.append(str(e))
+            self.assertIs(asyncio.get_running_loop(), std_loop)
+            std_loop.stop()
+
+        std_loop.call_soon(try_run_compio)
+        try:
+            std_loop.run_forever()
+        finally:
+            compio_loop.close()
+            std_loop.close()
+
+        self.assertEqual(len(std_errors), 1)
+        self.assertIn("another loop is running", std_errors[0])
+
+    def test_run_forever_on_closed_loop(self) -> None:
+        """Test that run_forever raises on a closed loop without setting running loop."""
+        loop = compio.CompioLoop()
+        loop.close()
+
+        with self.assertRaises(RuntimeError):
+            loop.run_forever()
+
+        with self.assertRaises(RuntimeError):
+            asyncio.get_running_loop()
+
 
 class TestContextVars(TestCase):
     def test_call_soon_copies_context(self) -> None:

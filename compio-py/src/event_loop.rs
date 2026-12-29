@@ -139,14 +139,23 @@ impl CompioLoop {
         Ok(self.runtime()?.since_epoch().as_secs_f64())
     }
 
-    fn run_forever(&self, py: Python) -> PyResult<()> {
-        py.detach(|| {
-            let _guard = self.runtime.acquire(false).map_err(|_| {
-                PyErr::new::<PyRuntimeError, _>("This event loop is already running")
-            })?;
-            let _clear_stopping_guard = StoreFalseGuard(self.stopping.clone());
-            self.runtime()?.run()
-        })
+    fn run_forever(slf: &Bound<'_, Self>, py: Python) -> PyResult<()> {
+        let this = slf.borrow();
+        let _guard = this
+            .runtime
+            .acquire(false)
+            .map_err(|_| PyRuntimeError::new_err("This event loop is already running"))?;
+        if import::asyncio::get_running_loop(py)?.is_none() {
+            import::asyncio::set_running_loop(py, slf.as_any())?;
+            let _running_loop_guard = RunningLoopGuard(py);
+            let _clear_stopping_guard = StoreFalseGuard(this.stopping.clone());
+            let this: &CompioLoop = &this;
+            py.detach(|| this.runtime()?.run())
+        } else {
+            Err(PyRuntimeError::new_err(
+                "Cannot run the event loop while another loop is running",
+            ))
+        }
     }
 
     fn stop(&self) {
@@ -364,6 +373,15 @@ impl Drop for StoreFalseGuard {
     #[inline]
     fn drop(&mut self) {
         self.0.store(false, atomic::Ordering::SeqCst);
+    }
+}
+
+struct RunningLoopGuard<'py>(Python<'py>);
+
+impl Drop for RunningLoopGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        let _ = import::asyncio::set_running_loop(self.0, self.0.None().bind(self.0));
     }
 }
 
