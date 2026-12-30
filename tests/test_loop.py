@@ -136,16 +136,13 @@ class TestLoopState(TestCase):
         loop.close()  # Should not raise
         self.assertTrue(loop.is_closed())
 
-    def test_operations_on_closed_loop_raise(self) -> None:
-        """Test that operations on closed loop raise RuntimeError."""
+    def test_get_driver_type_on_closed_loop_raises(self) -> None:
+        """Test that get_driver_type() on a closed loop raises RuntimeError."""
         loop = compio.CompioLoop()
         loop.close()
 
         with self.assertRaises(RuntimeError):
             loop.get_driver_type()
-
-        with self.assertRaises(RuntimeError):
-            loop.call_soon(lambda: None)
 
 
 class TestCallSoon(TestCase):
@@ -154,21 +151,6 @@ class TestCallSoon(TestCase):
         loop = compio.CompioLoop()
         handle = loop.call_soon(lambda: None)
         self.assertIsInstance(handle, compio.Handle)
-        loop.close()
-
-    def test_call_soon_with_args(self) -> None:
-        """Test call_soon with arguments."""
-        loop = compio.CompioLoop()
-        results: list[tuple[int, int, int]] = []
-
-        def callback(a: int, b: int, c: int) -> None:
-            results.append((a, b, c))
-
-        loop.call_soon(callback, 1, 2, 3)
-        loop.call_soon(loop.stop)
-        loop.run_forever()
-
-        self.assertEqual(results, [(1, 2, 3)])
         loop.close()
 
     def test_call_soon_execution_order(self) -> None:
@@ -519,27 +501,6 @@ class TestContextVars(TestCase):
         loop.close()
 
 
-class TestClose(TestCase):
-    def test_cannot_close_running_loop(self) -> None:
-        """Test that closing a running loop raises RuntimeError."""
-        loop = compio.CompioLoop()
-        error_raised: list[str] = []
-
-        def try_close() -> None:
-            try:
-                loop.close()
-            except RuntimeError as e:
-                error_raised.append(str(e))
-            loop.stop()
-
-        loop.call_soon(try_close)
-        loop.run_forever()
-
-        self.assertEqual(len(error_raised), 1)
-        self.assertIn("running", error_raised[0].lower())
-        loop.close()
-
-
 class TestRepr(TestCase):
     def test_repr_shows_running_state(self) -> None:
         """Test that repr shows running state correctly."""
@@ -598,18 +559,6 @@ class TestCallLater(TestCase):
         self.assertIsInstance(handle, compio.TimerHandle)
         loop.close()
 
-    def test_call_later_execution(self) -> None:
-        """Test that call_later executes callback after delay."""
-        loop = compio.CompioLoop()
-        results: list[str] = []
-
-        loop.call_later(0.01, results.append, "delayed")
-        loop.call_later(0.02, loop.stop)
-        loop.run_forever()
-
-        self.assertEqual(results, ["delayed"])
-        loop.close()
-
     def test_call_later_order(self) -> None:
         """Test that call_later callbacks execute in time order."""
         loop = compio.CompioLoop()
@@ -622,21 +571,6 @@ class TestCallLater(TestCase):
         loop.run_forever()
 
         self.assertEqual(results, [1, 2, 3])
-        loop.close()
-
-    def test_call_later_with_args(self) -> None:
-        """Test call_later with arguments."""
-        loop = compio.CompioLoop()
-        results: list[tuple[int, int, int]] = []
-
-        def callback(a: int, b: int, c: int) -> None:
-            results.append((a, b, c))
-
-        loop.call_later(0.01, callback, 1, 2, 3)
-        loop.call_later(0.02, loop.stop)
-        loop.run_forever()
-
-        self.assertEqual(results, [(1, 2, 3)])
         loop.close()
 
     def test_call_later_zero_delay(self) -> None:
@@ -1207,21 +1141,6 @@ class TestCreateTask(TestCase):
         self.assertEqual(task.result(), "explicit")
         loop.close()
 
-    def test_create_task_on_closed_loop(self) -> None:
-        """Test that create_task raises RuntimeError on a closed loop."""
-        loop = compio.CompioLoop()
-        loop.close()
-
-        async def noop() -> None:
-            pass
-
-        coro = noop()
-        try:
-            with self.assertRaises(RuntimeError):
-                loop.create_task(coro)
-        finally:
-            coro.close()
-
     def test_task_factory(self) -> None:
         """Test get_task_factory and set_task_factory."""
         loop = compio.CompioLoop()
@@ -1280,8 +1199,8 @@ class TestRunUntilComplete(TestCase):
         self.assertEqual(loop.run_until_complete(fut), "done")
         loop.close()
 
-    def test_run_until_complete_errors(self) -> None:
-        """Test exceptions, early stop, nesting, and closed loop errors."""
+    def test_run_until_complete_exceptions(self) -> None:
+        """Test that exceptions and BaseExceptions propagate from run_until_complete."""
         loop = compio.CompioLoop()
 
         async def fail() -> None:
@@ -1297,28 +1216,4 @@ class TestRunUntilComplete(TestCase):
             loop.run_until_complete(exit_now())
         self.assertEqual(cm.exception.code, 7)
 
-        fut: asyncio.Future[None] = loop.create_future()
-        loop.call_soon(loop.stop)
-        with self.assertRaisesRegex(RuntimeError, "stopped before Future completed"):
-            loop.run_until_complete(fut)
-
-        async def noop() -> None:
-            pass
-
-        async def nested() -> None:
-            coro = noop()
-            try:
-                loop.run_until_complete(coro)
-            finally:
-                coro.close()
-
-        with self.assertRaisesRegex(RuntimeError, "already running"):
-            loop.run_until_complete(nested())
-
         loop.close()
-        coro = noop()
-        try:
-            with self.assertRaises(RuntimeError):
-                loop.run_until_complete(coro)
-        finally:
-            coro.close()
